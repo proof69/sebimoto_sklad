@@ -1,7 +1,7 @@
 // Historické hodnoty schématu; po druhé migraci mají účty stejná oprávnění.
 export type Role = 'ADMIN' | 'SKLADNIK';
 export type OrderStatus = 'pending' | 'shipped';
-export type OrderFilter = 'all' | 'pending' | 'warning' | 'overdue' | 'shipped';
+export type OrderFilter = 'all' | 'pending' | 'warning' | 'overdue' | 'shipped' | 'pinned';
 
 export type Product = {
   code: string;
