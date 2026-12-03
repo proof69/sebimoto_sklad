@@ -45,6 +45,7 @@ describe('databázová bezpečnost', () => {
     await db.exec(readFileSync(new URL('../supabase/migrations/202610060005_product_packing.sql', import.meta.url), 'utf8'));
     await db.exec(readFileSync(new URL('../supabase/migrations/202610060006_product_preparation.sql', import.meta.url), 'utf8'));
     await db.exec(readFileSync(new URL('../supabase/migrations/202610080001_order_views.sql', import.meta.url), 'utf8'));
+    await db.exec(readFileSync(new URL('../supabase/migrations/202612030001_order_pins.sql', import.meta.url), 'utf8'));
   }, 60_000);
 
   beforeEach(async () => {
@@ -91,6 +92,39 @@ describe('databázová bezpečnost', () => {
   });
   it('nelze zobrazit neexistující zakázku', async () => {
     await expect(db.query('select * from public.mark_order_viewed($1)', [worker])).rejects.toMatchObject({ code: 'P0002' });
+  });
+
+  it('připnutí je sdílené pro celý tým a nemění zakázku', async () => {
+    const before = (await db.query('select * from public.orders where id = $1', [orderId])).rows[0];
+    await identity(worker);
+    expect((await db.query<{ toggle_order_pin: boolean }>('select public.toggle_order_pin($1) as toggle_order_pin', [orderId])).rows[0].toggle_order_pin).toBe(true);
+    expect((await db.query('select * from public.order_pins')).rows).toEqual([expect.objectContaining({ order_id: orderId, pinned_by: worker })]);
+    await identity(admin);
+    expect((await db.query('select * from public.order_pins')).rows).toHaveLength(1);
+    expect((await db.query<{ toggle_order_pin: boolean }>('select public.toggle_order_pin($1) as toggle_order_pin', [orderId])).rows[0].toggle_order_pin).toBe(false);
+    expect((await db.query('select * from public.order_pins')).rows).toHaveLength(0);
+    expect((await db.query('select * from public.orders where id = $1', [orderId])).rows[0]).toEqual(before);
+  });
+  it.each(['anon', 'inactive', 'anonymous'])('připnutí vyžaduje aktivní běžný účet: %s', async kind => {
+    if (kind === 'anonymous') {
+      await db.exec('reset role');
+      await db.query('update auth.users set is_anonymous = true where id = $1', [worker]);
+    }
+    await identity(kind === 'anon' ? null : kind === 'inactive' ? inactive : worker, kind === 'anon' ? 'anon' : 'authenticated');
+    await expect(db.query('select public.toggle_order_pin($1)', [orderId])).rejects.toMatchObject({ code: '42501' });
+  });
+  it('klient nemůže podvrhnout cizí připnutí přímo', async () => {
+    await expect(db.query('insert into public.order_pins(order_id, pinned_by) values ($1, $2)', [orderId, worker])).rejects.toMatchObject({ code: '42501' });
+  });
+  it('deaktivovaný účet nečte připnutí', async () => {
+    await db.query('select public.toggle_order_pin($1)', [orderId]);
+    await identity(inactive);
+    expect((await db.query('select * from public.order_pins')).rows).toHaveLength(0);
+  });
+  it('smazání zakázky smaže i připnutí', async () => {
+    await db.query('select public.toggle_order_pin($1)', [orderId]);
+    await db.query('delete from public.orders where id = $1', [orderId]);
+    expect((await db.query('select * from public.order_pins')).rows).toHaveLength(0);
   });
 
   it('admin může vytvářet, upravovat a mazat', async () => {

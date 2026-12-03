@@ -244,6 +244,8 @@ Kód zákazníka z PDF se zobrazuje přímo na kartě zakázky ve skladu, admini
 
 Po šesti původních migracích spusťte také [202610080001_order_views.sql](supabase/migrations/202610080001_order_views.sql) v Supabase SQL Editoru a nasaďte nový frontend.
 
+Pro sdílené připnutí zakázek (**Připnuté**) spusťte ještě [202612030001_order_pins.sql](supabase/migrations/202612030001_order_pins.sql) v SQL Editoru. Migrace vytvoří tabulku `order_pins` (jedna sdílená sada pro celý tým), RPC `toggle_order_pin` a realtime. Bez této migrace připínání v UI selže.
+
 Rozbalení produktů nebo otevření detailu zaznamená první zobrazení přihlášeného uživatele. Očko u zakázky ukazuje jména všech uživatelů, kteří ji otevřeli. „Pro vás nové“ znamená, že ji aktuální uživatel ještě neotevřel; „Už jste viděl(a)“ zůstane zachováno po refreshi i na jiném zařízení. Pouhé načtení přehledu ani vytvoření zakázky ji automaticky neoznačuje jako viděnou. Starší zobrazení před zavedením funkce nejsou známá, takže stávající zakázky začínají jako neviděné.
 
 Evidence se ukládá do samostatné tabulky `order_views`, nemění `updated_at` zakázky ani její prioritu. Jméno uživatele a čas určuje server; klient nemůže zapisovat zobrazení za jiného uživatele ani evidenci mazat. Odeslání evidenci zachová, smazání zakázky odstraní její zobrazení. Ostatní uživatelé dostanou aktualizaci přes Realtime nebo obnovu každých 30 sekund. Při chybě evidence se zobrazí vysvětlení místo zavádějícího označení nové zakázky.

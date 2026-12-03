@@ -31,7 +31,13 @@ describe('14denní limit', () => {
     expect(prioritySort([order(2), order(13), order(16), order(10), order(20), order(8)], now).map(o => o.order_number)).toEqual(['ZAK-20', 'ZAK-16', 'ZAK-13', 'ZAK-10', 'ZAK-8', 'ZAK-2']);
   });
   it('souhrny nepočítají odeslané jako opožděné', () => {
-    expect(stats([order(3), order(10), order(17), order(30, { status: 'shipped', shipped_at: new Date(now).toISOString() })], now)).toEqual({ pending: 3, warning: 1, overdue: 1, today: 1 });
+    expect(stats([order(3), order(10), order(17), order(30, { status: 'shipped', shipped_at: new Date(now).toISOString() })], now)).toEqual({ pending: 3, warning: 1, overdue: 1, today: 1, pinned: 0 });
+  });
+  it('filtruje a počítá připnuté zakázky', () => {
+    const pinned = new Set(['id-3', 'id-17']);
+    expect(matchesFilter(order(3), 'pinned', now, pinned)).toBe(true);
+    expect(matchesFilter(order(10), 'pinned', now, pinned)).toBe(false);
+    expect(stats([order(3), order(10), order(17)], now, pinned).pinned).toBe(2);
   });
   it('dnešní odeslání určuje v české časové zóně i okolo půlnoci', () => {
     expect(isToday('2026-10-05T22:30:00Z', Date.parse('2026-10-06T10:00:00Z'))).toBe(true);

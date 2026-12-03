@@ -1,7 +1,7 @@
 // Historické hodnoty schématu; po druhé migraci mají účty stejná oprávnění.
 export type Role = 'ADMIN' | 'SKLADNIK';
 export type OrderStatus = 'pending' | 'shipped';
-export type OrderFilter = 'all' | 'pending' | 'warning' | 'overdue' | 'shipped';
+export type OrderFilter = 'all' | 'pending' | 'warning' | 'overdue' | 'shipped' | 'pinned';
 
 export type Product = {
   code: string;
@@ -21,6 +21,7 @@ export type Profile = {
 };
 
 export type OrderView = { order_id: string; user_id: string; viewed_at: string };
+export type OrderPin = { order_id: string; pinned_at: string; pinned_by: string };
 
 export type Order = {
   id: string;
@@ -63,6 +64,12 @@ export type Database = {
         Update: Partial<OrderView>;
         Relationships: [];
       };
+      order_pins: {
+        Row: OrderPin;
+        Insert: OrderPin;
+        Update: Partial<OrderPin>;
+        Relationships: [];
+      };
       profiles: {
         Row: Profile;
         Insert: Profile;
@@ -79,6 +86,7 @@ export type Database = {
     Views: { [_ in never]: never };
     Functions: {
       mark_order_viewed: { Args: { p_order_id: string }; Returns: OrderView[] };
+      toggle_order_pin: { Args: { p_order_id: string }; Returns: boolean };
       ship_order: { Args: { p_order_id: string }; Returns: Order[] };
       pack_product: { Args: { p_order_id: string; p_product_index: number; p_delta: number; p_expected_product: Product }; Returns: Order[] };
       prepare_product: { Args: { p_order_id: string; p_product_index: number; p_delta: number; p_expected_product: Product }; Returns: Order[] };

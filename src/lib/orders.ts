@@ -48,18 +48,20 @@ export function deliveryDuration(order: Order) {
   return hours < 24 ? `${hours} h` : `${daysLabel(Math.floor(hours / 24))} ${hours % 24} h`;
 }
 
-export function matchesFilter(order: Order, filter: OrderFilter, now = Date.now()) {
+export function matchesFilter(order: Order, filter: OrderFilter, now = Date.now(), pinnedIds: ReadonlySet<string> = new Set()) {
   if (filter === 'all') return true;
+  if (filter === 'pinned') return pinnedIds.has(order.id);
   if (filter === 'pending' || filter === 'shipped') return order.status === filter;
   return urgency(order, now) === filter;
 }
 
-export function stats(orders: Order[], now = Date.now()) {
+export function stats(orders: Order[], now = Date.now(), pinnedIds: ReadonlySet<string> = new Set()) {
   return {
     pending: orders.filter(o => o.status === 'pending').length,
     warning: orders.filter(o => urgency(o, now) === 'warning').length,
     overdue: orders.filter(o => urgency(o, now) === 'overdue').length,
     today: orders.filter(o => o.status === 'shipped' && isToday(o.shipped_at, now)).length,
+    pinned: orders.filter(o => pinnedIds.has(o.id)).length,
   };
 }
 
