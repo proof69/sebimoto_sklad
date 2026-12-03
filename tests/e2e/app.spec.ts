@@ -1,7 +1,7 @@
 // Síťové fixtures jsou výhradně v testech. Produkce používá pouze Supabase.
 // Bezpečnost RLS se ověřuje odděleně proti PostgreSQL v database.test.ts.
 import { expect, test, type Page } from '@playwright/test';
-import type { Order, OrderView, Profile, Role } from '../../src/types';
+import type { Order, OrderPin, OrderView, Profile, Role } from '../../src/types';
 import { DAY_MS } from '../../src/lib/orders';
 import { samplePdf } from './pdf-fixture';
 
@@ -11,6 +11,7 @@ const workerId = '00000000-0000-0000-0000-000000000002';
 async function fixtures(page: Page, role: Role, options: { empty?: boolean; failure?: boolean } = {}) {
   const id = role === 'ADMIN' ? adminId : workerId;
   const views: OrderView[] = [{ order_id: '00000000-0000-0000-0000-000000000100', user_id: adminId, viewed_at: new Date().toISOString() }];
+  const pins: OrderPin[] = [];
   const people: Profile[] = [
     { id: adminId, display_name: 'Eva Správcová', role: 'ADMIN', is_active: true },
     { id: workerId, display_name: 'Jan Skladník', role: 'SKLADNIK', is_active: true },
@@ -33,12 +34,21 @@ async function fixtures(page: Page, role: Role, options: { empty?: boolean; fail
     if (url.pathname.endsWith('/user')) return send(user);
     if (url.pathname.endsWith('/logout')) return send({});
     if (url.pathname.endsWith('/order_views')) return send(views);
+    if (url.pathname.endsWith('/order_pins')) return send(pins);
     if (url.pathname.endsWith('/rpc/mark_order_viewed')) {
       const orderId = request.postDataJSON().p_order_id;
       if (!rows.some(o => o.id === orderId)) return send({ code: 'P0002' }, 404);
       let viewed = views.find(v => v.order_id === orderId && v.user_id === id);
       if (!viewed) { viewed = { order_id: orderId, user_id: id, viewed_at: new Date().toISOString() }; views.push(viewed); }
       return send(request.headers().accept?.includes('object+json') ? viewed : [viewed]);
+    }
+    if (url.pathname.endsWith('/rpc/toggle_order_pin')) {
+      const orderId = request.postDataJSON().p_order_id;
+      if (!rows.some(o => o.id === orderId)) return send({ code: 'P0002' }, 404);
+      const index = pins.findIndex(p => p.order_id === orderId);
+      if (index >= 0) { pins.splice(index, 1); return send(false); }
+      pins.push({ order_id: orderId, pinned_at: new Date().toISOString(), pinned_by: id });
+      return send(true);
     }
     if (url.pathname.endsWith('/profiles')) {
       const selected = url.searchParams.get('id')?.replace('eq.', '');

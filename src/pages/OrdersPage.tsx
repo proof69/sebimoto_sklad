@@ -2,7 +2,6 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { AlertTriangle, Download, FileUp, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { useOrders } from '../data/OrdersProvider';
 import { useNow } from '../hooks/useNow';
-import { usePinnedOrders } from '../hooks/usePinnedOrders';
 import { isToday, matchesFilter, ordersLabel, packingStats, prioritySort, stats } from '../lib/orders';
 import { errorMessage } from '../lib/errors';
 import { downloadHistory } from '../lib/csv';
@@ -23,8 +22,7 @@ const PdfImport = lazy(() => import('../components/PdfImport').then(module => ({
 const OrderDetail = lazy(() => import('../components/OrderDetail').then(module => ({ default: module.OrderDetail })));
 
 export function OrdersPage({ mode }: { mode: 'warehouse' | 'admin' | 'history' }) {
-  const { orders, profiles, loading, error, reload, ship, remove, packingBusyOrders } = useOrders();
-  const { pinnedSet, togglePin, isPinned } = usePinnedOrders();
+  const { orders, profiles, loading, error, reload, ship, remove, packingBusyOrders, pinnedSet, togglePin, isPinned } = useOrders();
   const now = useNow();
   const notify = useToast();
   const [filter, setFilter] = useState<OrderFilter>(mode === 'history' ? 'shipped' : 'pending');
@@ -75,7 +73,7 @@ export function OrdersPage({ mode }: { mode: 'warehouse' | 'admin' | 'history' }
       <div className="section-heading"><h2>{history ? 'Odeslané zakázky' : todayOnly ? 'Dnes odeslané zakázky' : filter === 'all' ? 'Všechny zakázky' : filter === 'shipped' ? 'Odeslané zakázky' : filter === 'pinned' ? 'Připnuté zakázky' : 'Aktivní zakázky'}<span className="section-count">{loading ? '…' : visibleOrders.length}</span></h2><span className="sort-hint"><SlidersHorizontal size={15} />{history || filter === 'shipped' ? 'Nejnovější odeslání první' : 'Podle priority a stáří'}</span></div>
       <div className="list-toolbar">{!history && <div className="filter-tabs" role="group" aria-label="Filtr zakázek">{filters.map(item => <button key={item.id} className={filter === item.id ? 'active' : ''} aria-pressed={filter === item.id} onClick={() => selectFilter(item.id)}>{item.label}</button>)}</div>}<label className="search-field"><Search size={18} /><span className="sr-only">Hledat podle čísla zakázky, zákazníka nebo kódu zákazníka</span><input type="search" placeholder="Číslo zakázky, zákazník nebo kód…" value={query} onChange={event => setQuery(event.target.value)} /></label></div>
       {todayOnly && <div className="today-filter"><span>Zobrazeno pouze dnešní odeslání</span><button className="text-button" onClick={() => setTodayOnly(false)}>Zobrazit všechna odeslání</button></div>}
-      {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={() => void reload()} /> : <OrderList orders={visibleOrders} now={now} admin={!history} onShip={history ? undefined : order => openAction('ship', order)} onEdit={order => setForm({ order })} onDelete={order => openAction('delete', order)} onDetail={order => setDetailId(order.id)} onTogglePin={history ? undefined : togglePin} isPinned={isPinned} resetKey={`${filter}-${query}-${todayOnly}`} />}
+      {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={() => void reload()} /> : <OrderList orders={visibleOrders} now={now} admin={!history} onShip={history ? undefined : order => openAction('ship', order)} onEdit={order => setForm({ order })} onDelete={order => openAction('delete', order)} onDetail={order => setDetailId(order.id)} onTogglePin={history ? undefined : orderId => { void togglePin(orderId).catch(err => notify(errorMessage(err), 'error')); }} isPinned={isPinned} resetKey={`${filter}-${query}-${todayOnly}`} />}
     </section>
     {!history && <p className="priority-legend"><span><i className="legend-dot normal" />0–9 dní · standardní</span><span><i className="legend-dot warning" />10–13 dní · blíží se termín</span><span><i className="legend-dot overdue" />14+ dní · po termínu</span></p>}
     <Suspense fallback={<div className="dialog-loading" role="status">Načítání dialogu…</div>}>

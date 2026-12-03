@@ -2,13 +2,19 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from '../auth/AuthProvider';
 import { database } from '../lib/supabase';
 import { errorMessage } from '../lib/errors';
-import type { Order, OrderInput, OrderView, Profile } from '../types';
+import type { Order, OrderInput, OrderPin, OrderView, Profile } from '../types';
 
 interface OrdersState {
   views: OrderView[];
   viewsReady: boolean;
   viewsError: string | null;
   markViewed: (orderId: string) => Promise<void>;
+  pins: OrderPin[];
+  pinnedSet: Set<string>;
+  pinsReady: boolean;
+  pinsError: string | null;
+  togglePin: (orderId: string) => Promise<void>;
+  isPinned: (orderId: string) => boolean;
   orders: Order[];
   profiles: Map<string, Profile>;
   loading: boolean;
@@ -64,6 +70,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   const [viewsError, setViewsError] = useState<string | null>(null);
   const viewsRevision = useRef(0);
   const viewingRequests = useRef(new Set<string>());
+  const [pins, setPins] = useState<OrderPin[]>([]);
+  const [pinsReady, setPinsReady] = useState(false);
+  const [pinsError, setPinsError] = useState<string | null>(null);
+  const pinsRevision = useRef(0);
+  const pinRequests = useRef(new Set<string>());
   const [profiles, setProfiles] = useState<Map<string, Profile>>(new Map());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,6 +105,25 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const reloadPins = useCallback(async () => {
+    const request = ++pinsRevision.current;
+    try {
+      const rows: OrderPin[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await database().from('order_pins').select('*').order('order_id').range(offset, offset + 499);
+        if (error) throw error;
+        rows.push(...data);
+        if (data.length < 500) break;
+      }
+      if (!alive.current || request !== pinsRevision.current) return;
+      setPins(rows); setPinsReady(true); setPinsError(null);
+    } catch (err) {
+      if (alive.current && request === pinsRevision.current) {
+        setPinsReady(false); setPinsError(errorMessage(err));
+      }
+    }
+  }, []);
+
   const markViewed = useCallback(async (orderId: string) => {
     if (viewingRequests.current.has(orderId)) return;
     viewingRequests.current.add(orderId);
@@ -106,6 +136,25 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       void reloadViews();
     } finally { viewingRequests.current.delete(orderId); }
   }, [reloadViews]);
+
+  const togglePin = useCallback(async (orderId: string) => {
+    if (pinRequests.current.has(orderId)) return;
+    pinRequests.current.add(orderId);
+    try {
+      const { data: pinned, error } = await database().rpc('toggle_order_pin', { p_order_id: orderId });
+      if (error) throw error;
+      if (!alive.current) return;
+      ++pinsRevision.current;
+      setPins(current => {
+        if (pinned) {
+          if (current.some(p => p.order_id === orderId)) return current;
+          return [...current, { order_id: orderId, pinned_at: new Date().toISOString(), pinned_by: profile?.id ?? '' }];
+        }
+        return current.filter(p => p.order_id !== orderId);
+      });
+      void reloadPins();
+    } finally { pinRequests.current.delete(orderId); }
+  }, [profile?.id, reloadPins]);
 
   const reload = useCallback(async () => {
     const request = ++revision.current;
@@ -130,30 +179,33 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     alive.current = true;
     void reloadViews();
+    void reloadPins();
     setLoading(true);
     void reload();
     let debounce: ReturnType<typeof setTimeout>;
     const queueReload = () => {
       clearTimeout(debounce);
-      debounce = setTimeout(() => { void reload(); void reloadViews(); }, 200);
+      debounce = setTimeout(() => { void reload(); void reloadViews(); void reloadPins(); }, 200);
     };
     const channel = database().channel(`warehouse-${profile?.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, queueReload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, queueReload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'order_views' }, () => { void reloadViews(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_pins' }, () => { void reloadPins(); })
       .subscribe(status => {
         if (!alive.current) return;
         if (status === 'SUBSCRIBED') { setRealtime('live'); queueReload(); }
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') setRealtime('fallback');
       });
     // Polling také zachytí smazání, které Postgres Changes s RLS nemusí doručit.
-    const interval = setInterval(() => { void reload(); void reloadViews(); }, 30_000);
-    const visible = () => { if (document.visibilityState === 'visible') { void reload(); void reloadViews(); } };
+    const interval = setInterval(() => { void reload(); void reloadViews(); void reloadPins(); }, 30_000);
+    const visible = () => { if (document.visibilityState === 'visible') { void reload(); void reloadViews(); void reloadPins(); } };
     document.addEventListener('visibilitychange', visible);
     window.addEventListener('online', queueReload);
     return () => {
       alive.current = false;
       ++viewsRevision.current;
+      ++pinsRevision.current;
       ++revision.current;
       clearTimeout(debounce);
       clearInterval(interval);
@@ -161,7 +213,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', queueReload);
       void database().removeChannel(channel);
     };
-  }, [profile?.id, reload, reloadViews]);
+  }, [profile?.id, reload, reloadViews, reloadPins]);
 
   const merge = useCallback((row: Order) => {
     // Zneplatní načítání zahájené před mutací, aby nepřepsalo nové lokální údaje.
@@ -217,8 +269,15 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     }
   }, [merge, reload]);
 
-  const value = useMemo(() => ({ orders, profiles, loading, refreshing, error, realtime, lastUpdated, reload, create, update, remove, ship, pack, packingBusyOrders }), [orders, profiles, loading, refreshing, error, realtime, lastUpdated, reload, create, update, remove, ship, pack, packingBusyOrders]);
-  return <OrdersContext.Provider value={{ ...value, views, viewsReady, viewsError, markViewed }}>{children}</OrdersContext.Provider>;
+  const pinnedSet = useMemo(() => new Set(pins.map(p => p.order_id)), [pins]);
+  const isPinned = useCallback((orderId: string) => pinnedSet.has(orderId), [pinnedSet]);
+
+  const value = useMemo(() => ({
+    orders, profiles, loading, refreshing, error, realtime, lastUpdated, reload, create, update, remove, ship, pack, packingBusyOrders,
+    views, viewsReady, viewsError, markViewed,
+    pins, pinnedSet, pinsReady, pinsError, togglePin, isPinned,
+  }), [orders, profiles, loading, refreshing, error, realtime, lastUpdated, reload, create, update, remove, ship, pack, packingBusyOrders, views, viewsReady, viewsError, markViewed, pins, pinnedSet, pinsReady, pinsError, togglePin, isPinned]);
+  return <OrdersContext.Provider value={value}>{children}</OrdersContext.Provider>;
 }
 export function useOrders() {
   const context = useContext(OrdersContext);
